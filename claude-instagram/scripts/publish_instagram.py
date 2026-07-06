@@ -138,13 +138,17 @@ def publish(images, caption, dry_run):
     if not USER_ID:
         die("INSTAGRAM_USER_ID vazio no .env")
     for img in images:
-        if not Path(img).is_file():
+        if not img.startswith("http") and not Path(img).is_file():
             die(f"arquivo não encontrado: {img}")
 
     urls = []
     for img in images:
-        url = upload_catbox(img)
-        print(f"  hospedada: {img} -> {url}")
+        if img.startswith("http"):
+            url = img
+            print(f"  usando URL direta: {url}")
+        else:
+            url = upload_catbox(img)
+            print(f"  hospedada: {img} -> {url}")
         urls.append(url)
 
     if len(urls) == 1:
