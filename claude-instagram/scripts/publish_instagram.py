@@ -9,7 +9,9 @@ Fluxo de publicação:
 
 Modos:
   --check                 valida o token e mostra os dados da conta
-  --exchange              troca o token curto por um de 60 dias (exige IG_APP_SECRET)
+  --refresh               renova um token de 60 dias (recomendado nesta conta)
+  --exchange              troca um token CURTO (do fluxo OAuth) por um de 60 dias;
+                          exige IG_APP_SECRET. Se o token já for longo, cai para refresh.
   --images a.jpg b.jpg    imagens a publicar (1 = foto única, 2+ = carrossel)
   --caption "texto"       legenda da publicação
   --dry-run               faz tudo menos o /media_publish final
@@ -81,6 +83,32 @@ def check():
         print(f"AVISO: user_id retornado difere do .env ({USER_ID})")
 
 
+def save_token(new_token, days):
+    text = ENV_PATH.read_text()
+    text = text.replace(f"INSTAGRAM_ACCESS_TOKEN={TOKEN}",
+                        f"INSTAGRAM_ACCESS_TOKEN={new_token}")
+    ENV_PATH.write_text(text)
+    print(f"Token de longa duração salvo no .env (expira em ~{days} dias).")
+
+
+def refresh():
+    """Renova um token de 60 dias já existente (grant_type=ig_refresh_token).
+
+    É o caminho certo quando o token veio do botão 'Gerar token' do painel da
+    Meta, que já entrega um token de 60 dias. Não precisa de IG_APP_SECRET.
+    """
+    require_token()
+    resp = requests.get(
+        f"{GRAPH_BASE}/refresh_access_token",
+        params={"grant_type": "ig_refresh_token", "access_token": TOKEN},
+        timeout=60,
+    )
+    data = resp.json()
+    if "error" in data:
+        die(f"refresh: {data['error'].get('message')}")
+    save_token(data["access_token"], data.get("expires_in", 0) // 86400)
+
+
 def exchange():
     require_token()
     if not APP_SECRET:
@@ -96,14 +124,13 @@ def exchange():
     )
     data = resp.json()
     if "error" in data:
+        # Subcode 2207055: o token já é longo -> não dá para trocar, só renovar.
+        if data["error"].get("error_subcode") == 2207055:
+            print("Token já é de longa duração; usando refresh em vez de exchange.")
+            refresh()
+            return
         die(f"exchange: {data['error'].get('message')}")
-    new_token = data["access_token"]
-    days = data.get("expires_in", 0) // 86400
-    text = ENV_PATH.read_text()
-    text = text.replace(f"INSTAGRAM_ACCESS_TOKEN={TOKEN}",
-                        f"INSTAGRAM_ACCESS_TOKEN={new_token}")
-    ENV_PATH.write_text(text)
-    print(f"Token de longa duração salvo no .env (expira em ~{days} dias).")
+    save_token(data["access_token"], data.get("expires_in", 0) // 86400)
 
 
 def upload_catbox(path):
@@ -182,6 +209,7 @@ def publish(images, caption, dry_run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--exchange", action="store_true")
     parser.add_argument("--images", nargs="+", default=[])
     parser.add_argument("--caption", default="")
@@ -190,6 +218,8 @@ def main():
 
     if args.check:
         check()
+    elif args.refresh:
+        refresh()
     elif args.exchange:
         exchange()
     elif args.images:
